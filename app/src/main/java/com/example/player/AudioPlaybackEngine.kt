@@ -585,13 +585,19 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         sourcePlaylistName: String? = null
     ) {
         if (songs.isEmpty()) return
-        val firstSong = songs.first()
+        val state = _uiState.value
+        val sortedSelection = com.example.model.sortSongs(
+            songs,
+            state.sortOption,
+            state.sortDirection
+        )
+        val firstSong = sortedSelection.first()
         val inferredFolder = sourceFolderName
-            ?: songs.map { it.folderName }.distinct().singleOrNull()
+            ?: sortedSelection.map { it.folderName }.distinct().singleOrNull()
         val queueTitle = when {
             !sourcePlaylistName.isNullOrBlank() -> sourcePlaylistName
             !inferredFolder.isNullOrBlank() -> "Folder: $inferredFolder"
-            else -> "Selection (${songs.size})"
+            else -> "Selection (${sortedSelection.size})"
         }
         val songConfig = firstSong.savedLoopConfig ?: _uiState.value.loopConfig.copy(
             sectionStartMs = 0L,
@@ -616,7 +622,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 isPlaylist = true,
                 name = sourcePlaylistName,
                 playlistId = sourcePlaylistId,
-                songIds = songs.map { it.id },
+                songIds = sortedSelection.map { it.id },
                 lastSongId = updatedSong.id,
                 loopConfig = songConfig,
                 isSubSelection = true,
@@ -630,7 +636,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 isPlaylist = false,
                 name = inferredFolder,
                 folderName = inferredFolder,
-                songIds = songs.map { it.id },
+                songIds = sortedSelection.map { it.id },
                 lastSongId = updatedSong.id,
                 loopConfig = songConfig,
                 isSubSelection = true,
@@ -645,7 +651,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
         _uiState.update {
             it.copy(
-                customPlaybackQueue = songs,
+                customPlaybackQueue = sortedSelection,
                 songs = updatedSongs,
                 playlists = updatedPlaylists,
                 recentSessions = updatedSessions,
@@ -657,7 +663,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 trackDurationMs = firstSong.durationMs,
                 currentIteration = 1,
                 errorMessage = null,
-                statusBannerMessage = "Playing ${songs.size} selected songs",
+                statusBannerMessage = "Playing ${sortedSelection.size} selected songs",
                 notificationSessionVisible = true,
                 playbackStateSyncNonce = it.playbackStateSyncNonce + 1
             )
@@ -683,14 +689,27 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             return
         }
         val songMap = state.songs.associateBy { it.id }
-        val resolvedSongs = session.songIds.mapNotNull { songMap[it] }
+        val rawSongs = if (session.isSubSelection) {
+            session.songIds.mapNotNull { songMap[it] }
+        } else {
+            state.songs.filter { it.folderName == folderName }
+        }
+        val resolvedSongs = com.example.model.sortSongs(
+            rawSongs,
+            state.sortOption,
+            state.sortDirection
+        )
         if (resolvedSongs.isEmpty()) {
             playFolder(folderName)
             return
         }
         val firstSong = resolvedSongs.first()
         val now = System.currentTimeMillis()
-        val updatedSession = session.copy(lastSongId = firstSong.id, lastPlayedAt = now)
+        val updatedSession = session.copy(
+            songIds = resolvedSongs.map { it.id },
+            lastSongId = firstSong.id,
+            lastPlayedAt = now
+        )
         val updatedSessions = upsertRecentSession(updatedSession)
         _uiState.update {
             it.copy(
@@ -719,14 +738,27 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             return
         }
         val songMap = state.songs.associateBy { it.id }
-        val resolvedSongs = session.songIds.mapNotNull { songMap[it] }
+        val rawSongs = if (session.isSubSelection) {
+            session.songIds.mapNotNull { songMap[it] }
+        } else {
+            playlist.songIds.mapNotNull { songMap[it] }
+        }
+        val resolvedSongs = com.example.model.sortSongs(
+            rawSongs,
+            state.sortOption,
+            state.sortDirection
+        )
         if (resolvedSongs.isEmpty()) {
             playPlaylist(playlist)
             return
         }
         val firstSong = resolvedSongs.first()
         val now = System.currentTimeMillis()
-        val updatedSession = session.copy(lastSongId = firstSong.id, lastPlayedAt = now)
+        val updatedSession = session.copy(
+            songIds = resolvedSongs.map { it.id },
+            lastSongId = firstSong.id,
+            lastPlayedAt = now
+        )
         val updatedSessions = upsertRecentSession(updatedSession)
         _uiState.update {
             it.copy(
@@ -1254,20 +1286,45 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     }
 
     private fun getActiveQueue(state: PlayerUiState): List<LocalSong> {
-        if (state.customPlaybackQueue.isNotEmpty()) return state.customPlaybackQueue
+        if (state.customPlaybackQueue.isNotEmpty()) {
+            val songMap = state.songs.associateBy { it.id }
+            val refreshedQueue = state.customPlaybackQueue.map { songMap[it.id] ?: it }
+            return com.example.model.sortSongs(refreshedQueue, state.sortOption, state.sortDirection)
+        }
         val activeUserPlaylist = state.playlists.firstOrNull {
             it.name.equals(state.currentPlaylistName, ignoreCase = true)
         }
         if (activeUserPlaylist != null) {
             val songMap = state.songs.associateBy { it.id }
             val playlistSongs = activeUserPlaylist.songIds.mapNotNull { songMap[it] }
-            if (playlistSongs.isNotEmpty()) return playlistSongs
+            if (playlistSongs.isNotEmpty()) {
+                return com.example.model.sortSongs(playlistSongs, state.sortOption, state.sortDirection)
+            }
         }
-        if (state.currentFolderName.isNotBlank()) {
-            val folderSongs = state.songs.filter { it.folderName == state.currentFolderName }
-            if (folderSongs.isNotEmpty()) return folderSongs
+        if (state.currentPlaylistName.startsWith("Album:", ignoreCase = true)) {
+            val targetAlbum = state.currentPlaylistName.substringAfter(':').trim()
+            if (targetAlbum.isNotBlank()) {
+                val albumSongs = state.songs.filter {
+                    it.album.ifBlank { "Unknown Album" }.equals(targetAlbum, ignoreCase = true)
+                }
+                if (albumSongs.isNotEmpty()) {
+                    return com.example.model.sortSongs(albumSongs, state.sortOption, state.sortDirection)
+                }
+            }
         }
-        return state.filteredSongs.ifEmpty { state.songs }
+        val targetFolder = if (state.currentPlaylistName.startsWith("Folder:", ignoreCase = true)) {
+            state.currentPlaylistName.substringAfter(':').trim().ifBlank { state.currentFolderName }
+        } else {
+            state.currentFolderName
+        }
+        if (targetFolder.isNotBlank()) {
+            val folderSongs = state.songs.filter { it.folderName == targetFolder }
+            if (folderSongs.isNotEmpty()) {
+                return com.example.model.sortSongs(folderSongs, state.sortOption, state.sortDirection)
+            }
+        }
+        val fallback = state.filteredSongs.ifEmpty { state.songs }
+        return com.example.model.sortSongs(fallback, state.sortOption, state.sortDirection)
     }
 
     private fun handleAllRepetitionsCompleted() {

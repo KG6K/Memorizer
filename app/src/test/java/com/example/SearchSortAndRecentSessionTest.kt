@@ -262,4 +262,118 @@ class SearchSortAndRecentSessionTest {
             engine.stopAndReleaseForTaskRemoved()
         }
     }
+
+    @Test
+    fun `sortSongs uses natural number ordering for non-padded and zero-padded track names`() {
+        val tracks = listOf(
+            sampleSong("t27", title = "Track 27"),
+            sampleSong("t2", title = "Track 2"),
+            sampleSong("t10", title = "Track 10"),
+            sampleSong("t1", title = "Track 1"),
+            sampleSong("t3", title = "Track 3")
+        )
+        assertEquals(
+            listOf("t1", "t2", "t3", "t10", "t27"),
+            sortSongs(tracks, SortOption.NAME, SortDirection.ASCENDING).map { it.id }
+        )
+        assertEquals(
+            listOf("t27", "t10", "t3", "t2", "t1"),
+            sortSongs(tracks, SortOption.NAME, SortDirection.DESCENDING).map { it.id }
+        )
+    }
+
+    @Test
+    fun `folder playlist and album playback strictly follow active sort order instead of raw storage order`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        // Simulate Android 11 SAF / MediaStore modified-order list where Track 1 is right next to Track 27!
+        val scrambledNumbers = listOf(
+            1, 27, 14, 5, 30, 2, 19, 8, 3, 25,
+            11, 4, 28, 6, 22, 9, 17, 7, 13, 10,
+            29, 12, 24, 15, 26, 16, 20, 18, 21, 23
+        )
+        val folderSongs = scrambledNumbers.mapIndexed { storageIdx, num ->
+            sampleSong(
+                id = "ayah_$num",
+                title = "Ayah $num",
+                album = "Surah Mulk",
+                durationMs = (10_000L + num * 500L),
+                addedAt = 50_000L - storageIdx * 100L, // modified order != name order
+                folderName = "067_Mulk"
+            )
+        }
+        val repo = SongRepository(app)
+        repo.saveSongs(folderSongs)
+        repo.saveSortOption(SortOption.NAME)
+        repo.saveSortDirection(SortDirection.ASCENDING)
+
+        val engine = AudioPlaybackEngine.getInstance(app)
+        try {
+            val deadline = System.currentTimeMillis() + 3000L
+            while (engine.uiState.value.songs.size < 30 && System.currentTimeMillis() < deadline) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(25L)
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            // Play folder sorted by Name ASC: must advance 1 -> 2 -> 3 (never jumping to 27!)
+            engine.setSortOption(SortOption.NAME)
+            engine.setSortDirection(SortDirection.ASCENDING)
+            engine.playFolder("067_Mulk")
+            assertEquals("ayah_1", engine.uiState.value.currentSong?.id)
+
+            engine.playNextSong()
+            assertEquals("ayah_2", engine.uiState.value.currentSong?.id)
+
+            engine.playNextSong()
+            assertEquals("ayah_3", engine.uiState.value.currentSong?.id)
+
+            engine.playPreviousSong()
+            assertEquals("ayah_2", engine.uiState.value.currentSong?.id)
+
+            // Change sort direction mid-playback to Name DESC: next track from Ayah 2 must be Ayah 1
+            engine.setSortDirection(SortDirection.DESCENDING)
+            engine.playNextSong()
+            assertEquals("ayah_1", engine.uiState.value.currentSong?.id)
+
+            // Resume via Recent Folder card while sorted by Name DESC: must start at Ayah 30 -> Ayah 29
+            engine.playRecentFolderSession("067_Mulk")
+            assertEquals("ayah_30", engine.uiState.value.currentSong?.id)
+            engine.playNextSong()
+            assertEquals("ayah_29", engine.uiState.value.currentSong?.id)
+
+            // Verify Album playback context ("Album: Surah Mulk") also respects current sort order
+            engine.setSortOption(SortOption.NAME)
+            engine.setSortDirection(SortDirection.ASCENDING)
+            val ayah1 = engine.uiState.value.songs.first { it.id == "ayah_1" }
+            engine.selectSong(ayah1, playlistName = "Album: Surah Mulk", folderName = "067_Mulk", autoPlay = false)
+            engine.playNextSong()
+            assertEquals("ayah_2", engine.uiState.value.currentSong?.id)
+
+            // Verify Playlist playback also respects current sort order
+            engine.createPlaylist(
+                name = "Scrambled Playlist",
+                initialSongIds = listOf("ayah_27", "ayah_3", "ayah_1", "ayah_2")
+            )
+            val pl = engine.uiState.value.playlists.first { it.name == "Scrambled Playlist" }
+            engine.playPlaylist(pl)
+            assertEquals("ayah_1", engine.uiState.value.currentSong?.id)
+            engine.playNextSong()
+            assertEquals("ayah_2", engine.uiState.value.currentSong?.id)
+            engine.playNextSong()
+            assertEquals("ayah_3", engine.uiState.value.currentSong?.id)
+            engine.playNextSong()
+            assertEquals("ayah_27", engine.uiState.value.currentSong?.id)
+        } finally {
+            engine.stopAndReleaseForTaskRemoved()
+        }
+    }
+
+    @Test
+    fun `app Typography uses Android native system font across all styles`() {
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.PlusJakartaSansFamily)
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.JetBrainsMonoFamily)
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.Typography.titleLarge.fontFamily)
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.Typography.bodyMedium.fontFamily)
+        assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.Typography.labelSmall.fontFamily)
+    }
 }

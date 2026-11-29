@@ -96,9 +96,13 @@ val AppShapes = Shapes(
  * 2. On Android 11 and below (API <= 30, where native wallpaper dynamic color extraction is unavailable)
  *    or if extraction fails, uses the Olive / Moss Green Material You color theme from the uploaded reference image.
  */
-private fun resolveDynamicOrOliveColorScheme(context: Context, isDark: Boolean): ColorScheme {
+private fun resolveDynamicOrOliveColorScheme(
+    context: Context,
+    isDark: Boolean,
+    isInEditMode: Boolean = false
+): ColorScheme {
     val fallback = if (isDark) OliveDarkColorScheme else OliveLightColorScheme
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (!isInEditMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         return runCatching {
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }.getOrDefault(fallback)
@@ -112,6 +116,8 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val isInEditMode = view.isInEditMode
     val isSystemDark = isSystemInDarkTheme()
     val isDark = when (themeSetting) {
         AppThemeSetting.SYSTEM -> isSystemDark
@@ -119,12 +125,11 @@ fun MyApplicationTheme(
         AppThemeSetting.LIGHT -> false
     }
 
-    val colorScheme = remember(context, isDark) {
-        resolveDynamicOrOliveColorScheme(context, isDark)
+    val colorScheme = remember(context, isDark, isInEditMode) {
+        resolveDynamicOrOliveColorScheme(context, isDark, isInEditMode)
     }
 
-    val view = LocalView.current
-    if (!view.isInEditMode) {
+    if (!isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             val insetsController = WindowCompat.getInsetsController(window, view)

@@ -27,6 +27,11 @@ import com.example.player.PlayerUiState
 import com.example.ui.components.FoldersTabScreen
 import com.example.ui.components.LastPlayingBottomBar
 import com.example.ui.components.LibraryTabsPager
+import com.example.ui.components.MemorizerAboutDialogPreview
+import com.example.ui.components.MemorizerFoldersExpandedPreview
+import com.example.ui.components.MemorizerLibraryRecentDarkPreview
+import com.example.ui.components.MemorizerSettingsScreenPreview
+import com.example.ui.components.MemorizerStudioPlayerDarkPreview
 import com.example.ui.components.RecentTabScreen
 import com.example.ui.components.StudioPlayerScreen
 import org.junit.Assert.assertEquals
@@ -394,5 +399,48 @@ class UiPolishRobolectricTest {
         assertEquals(MainMenuTab.RECENT, selectedTab)
         composeTestRule.onNodeWithTag("main_menu_tab_recent").assertIsSelected()
         composeTestRule.onNodeWithTag("recent_tab_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Compose Preview catalog renders real production screens cleanly`() {
+        var activePreview by mutableIntStateOf(0)
+
+        composeTestRule.setContent {
+            when (activePreview) {
+                0 -> MemorizerLibraryRecentDarkPreview()
+                1 -> MemorizerFoldersExpandedPreview()
+                2 -> MemorizerStudioPlayerDarkPreview()
+                3 -> MemorizerSettingsScreenPreview()
+                else -> MemorizerAboutDialogPreview()
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Library Recent preview renders real pager + flat mini-player
+        composeTestRule.onNodeWithTag("library_horizontal_pager").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("last_playing_bottom_bar").assertIsDisplayed()
+
+        // Folders preview renders real expanded folder list
+        activePreview = 1
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("folders_tab_screen").assertIsDisplayed()
+
+        // Studio Player preview renders real borderless looper buttons & thumbnail
+        activePreview = 2
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hero_now_playing_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("looper_repeat_pill").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("looper_delay_pill").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("folder_loop_mode_button").assertIsDisplayed()
+
+        // Settings preview renders real Settings screen
+        activePreview = 3
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_full_screen").assertIsDisplayed()
+
+        // About Dialog preview renders real About dialog
+        activePreview = 4
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Star on GitHub", substring = true).assertIsDisplayed()
     }
 }
