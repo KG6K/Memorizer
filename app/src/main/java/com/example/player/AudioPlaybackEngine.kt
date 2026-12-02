@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.abs
 
 class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
@@ -91,12 +92,29 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         onSetBoostVolumePercent = { boostPercent -> setVolumePercent(boostPercent) }
     )
 
+    private enum class DelayFollowUpAction {
+        NEXT_REPETITION,
+        NEXT_SONG
+    }
+
+    private enum class NativePlayerState {
+        IDLE,
+        PREPARING,
+        PREPARED,
+        STARTED,
+        PAUSED,
+        COMPLETED
+    }
+
     private var mediaPlayer: MediaPlayer? = null
     private var positionTickerJob: Job? = null
     private var delayCountdownJob: Job? = null
+    private var delayFollowUpAction: DelayFollowUpAction = DelayFollowUpAction.NEXT_REPETITION
     private var sleepTimerJob: Job? = null
     private var scanLibraryJob: Job? = null
     private var isPlayerPrepared = false
+    private var nativePlayerState: NativePlayerState = NativePlayerState.IDLE
+    private var appliedPlaybackSpeed: Float = 1.0f
 
     init {
         volumeController.register()
@@ -456,6 +474,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             state.recentSessions
         }
 
+        cancelDelayCountdown()
         _uiState.update {
             it.copy(
                 songs = updatedSongs,
@@ -469,6 +488,9 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 loopConfig = songConfig,
                 trackDurationMs = song.durationMs,
                 currentIteration = 1,
+                delayRemainingMs = 0L,
+                delayTotalMs = 0L,
+                isDelayPaused = false,
                 errorMessage = null,
                 statusBannerMessage = null,
                 notificationSessionVisible = it.notificationSessionVisible || autoPlay,
@@ -865,6 +887,8 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         val player = MediaPlayer()
         mediaPlayer = player
         isPlayerPrepared = false
+        nativePlayerState = NativePlayerState.PREPARING
+        appliedPlaybackSpeed = 1.0f
 
         try {
             player.setAudioAttributes(
@@ -877,6 +901,8 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             player.setOnPreparedListener { mp ->
                 if (mediaPlayer !== mp) return@setOnPreparedListener
                 isPlayerPrepared = true
+                nativePlayerState = NativePlayerState.PREPARED
+                appliedPlaybackSpeed = 1.0f
                 val rawDuration = runCatching { mp.duration.toLong() }.getOrDefault(0L)
                 val actualDuration = rawDuration.coerceAtLeast(song.durationMs.coerceAtLeast(1000L))
                 val cfg = _uiState.value.loopConfig
@@ -918,12 +944,14 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
             player.setOnCompletionListener { mp ->
                 if (mediaPlayer !== mp) return@setOnCompletionListener
-                onCurrentRepetitionFinished()
+                nativePlayerState = NativePlayerState.COMPLETED
+                onCurrentRepetitionFinished(fromCompletion = true)
             }
 
             player.setOnErrorListener { mp, what, extra ->
                 if (mediaPlayer !== mp) return@setOnErrorListener true
                 isPlayerPrepared = false
+                nativePlayerState = NativePlayerState.IDLE
                 if (what == -38) return@setOnErrorListener true
                 _uiState.update {
                     it.copy(
@@ -937,6 +965,8 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
             player.prepareAsync()
         } catch (e: Exception) {
+            isPlayerPrepared = false
+            nativePlayerState = NativePlayerState.IDLE
             _uiState.update {
                 it.copy(
                     phase = PlaybackPhase.IDLE,
@@ -947,8 +977,12 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         }
     }
 
-    private fun MediaPlayer.safeIsPlaying(): Boolean =
-        runCatching { isPlaying }.getOrDefault(false)
+    private fun pauseNativePlayer(mp: MediaPlayer?) {
+        if (mp != null && isPlayerPrepared && nativePlayerState == NativePlayerState.STARTED) {
+            runCatching { mp.pause() }
+            nativePlayerState = NativePlayerState.PAUSED
+        }
+    }
 
     private fun MediaPlayer.safeCurrentPosition(): Int =
         runCatching { currentPosition }.getOrDefault(0)
@@ -956,15 +990,18 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     private fun startPlayback(mp: MediaPlayer) {
         try {
             val speed = _uiState.value.loopConfig.playbackSpeed
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                try {
-                    mp.playbackParams = PlaybackParams().setSpeed(speed)
-                } catch (_: Exception) {
-                    runCatching { mp.start() }
-                }
-            }
-            if (!mp.safeIsPlaying()) {
+            if (nativePlayerState != NativePlayerState.STARTED) {
                 mp.start()
+                nativePlayerState = NativePlayerState.STARTED
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && abs(speed - appliedPlaybackSpeed) > 0.001f) {
+                try {
+                    val params = runCatching { mp.playbackParams }.getOrElse { PlaybackParams() }
+                    mp.playbackParams = params.setSpeed(speed)
+                    appliedPlaybackSpeed = speed
+                } catch (_: Exception) {
+                    // Keep active playback running at current speed if codec rejects PlaybackParams
+                }
             }
             _uiState.update {
                 it.copy(
@@ -980,6 +1017,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             MediaPlaybackService.startForegroundPlayback(appContext)
             startPositionTicker()
         } catch (e: Exception) {
+            nativePlayerState = NativePlayerState.PAUSED
             _uiState.update {
                 it.copy(
                     phase = PlaybackPhase.PAUSED,
@@ -1023,8 +1061,8 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             return
         }
 
-        if (mp.safeIsPlaying()) {
-            runCatching { mp.pause() }
+        if (nativePlayerState == NativePlayerState.STARTED) {
+            pauseNativePlayer(mp)
             stopPositionTicker()
             _uiState.update {
                 it.copy(
@@ -1034,7 +1072,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             }
         } else {
             val endLimit = state.loopConfig.sectionEndMs ?: state.trackDurationMs
-            if (mp.safeCurrentPosition() >= endLimit - 150) {
+            if (nativePlayerState == NativePlayerState.COMPLETED || mp.safeCurrentPosition() >= endLimit - 150) {
                 runCatching { mp.seekTo(state.loopConfig.sectionStartMs.toInt()) }
             }
             startPlayback(mp)
@@ -1058,11 +1096,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     fun dismissNotificationAndPause() {
         cancelDelayCountdown()
         stopPositionTicker()
-        runCatching {
-            if (mediaPlayer?.safeIsPlaying() == true) {
-                mediaPlayer?.pause()
-            }
-        }
+        pauseNativePlayer(mediaPlayer)
         _uiState.update { state ->
             state.copy(
                 phase = if (state.currentSong != null) PlaybackPhase.PAUSED else PlaybackPhase.IDLE,
@@ -1121,8 +1155,13 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
     fun skipDelayAndPlayNextRepetitionNow() {
         if (_uiState.value.phase != PlaybackPhase.WAITING_DELAY) return
+        val pendingAction = delayFollowUpAction
         cancelDelayCountdown()
-        startNextRepetitionImmediately()
+        if (pendingAction == DelayFollowUpAction.NEXT_SONG) {
+            handleAllRepetitionsCompleted()
+        } else {
+            startNextRepetitionImmediately()
+        }
     }
 
     fun addExtraSecondsToActiveDelay(extraSeconds: Int = 5) {
@@ -1167,14 +1206,14 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         positionTickerJob = engineScope.launch {
             while (isActive) {
                 val mp = mediaPlayer
-                if (mp != null && isPlayerPrepared && mp.safeIsPlaying()) {
+                if (mp != null && isPlayerPrepared && nativePlayerState == NativePlayerState.STARTED) {
                     val pos = mp.safeCurrentPosition().toLong()
                     val state = _uiState.value
                     val sectionEnd = state.loopConfig.sectionEndMs
                     _uiState.update { it.copy(currentPositionMs = pos) }
 
                     if (sectionEnd != null && pos >= sectionEnd) {
-                        onCurrentRepetitionFinished()
+                        onCurrentRepetitionFinished(fromCompletion = false)
                         break
                     }
                 }
@@ -1188,17 +1227,14 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         positionTickerJob = null
     }
 
-    private fun onCurrentRepetitionFinished() {
+    internal fun onCurrentRepetitionFinished(fromCompletion: Boolean = false) {
         stopPositionTicker()
         val state = _uiState.value
         val cfg = state.loopConfig
         val mp = mediaPlayer
 
-        try {
-            if (mp != null && isPlayerPrepared && mp.safeIsPlaying()) {
-                mp.pause()
-            }
-        } catch (_: Exception) {
+        if (!fromCompletion) {
+            pauseNativePlayer(mp)
         }
 
         val totalCompleted = state.completedIterationsTotal + 1
@@ -1222,19 +1258,36 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                         playbackStateSyncNonce = it.playbackStateSyncNonce + 1
                     )
                 }
-                startDelayCountdown()
+                startDelayCountdown(DelayFollowUpAction.NEXT_REPETITION)
             } else {
                 _uiState.update { it.copy(completedIterationsTotal = totalCompleted) }
                 startNextRepetitionImmediately()
             }
         } else {
-            _uiState.update { it.copy(completedIterationsTotal = totalCompleted) }
-            handleAllRepetitionsCompleted()
+            val hasNextSong = resolveNextSongAfterLoopCompletion(state) != null
+            val delayMs = if (hasNextSong) cfg.calculateDelayMs(state.trackDurationMs) else 0L
+            if (hasNextSong && delayMs > 0L) {
+                _uiState.update {
+                    it.copy(
+                        phase = PlaybackPhase.WAITING_DELAY,
+                        completedIterationsTotal = totalCompleted,
+                        delayRemainingMs = delayMs,
+                        delayTotalMs = delayMs,
+                        isDelayPaused = false,
+                        playbackStateSyncNonce = it.playbackStateSyncNonce + 1
+                    )
+                }
+                startDelayCountdown(DelayFollowUpAction.NEXT_SONG)
+            } else {
+                _uiState.update { it.copy(completedIterationsTotal = totalCompleted) }
+                handleAllRepetitionsCompleted()
+            }
         }
     }
 
-    private fun startDelayCountdown() {
+    private fun startDelayCountdown(followUpAction: DelayFollowUpAction) {
         cancelDelayCountdown()
+        delayFollowUpAction = followUpAction
         delayCountdownJob = engineScope.launch {
             val tickMs = 50L
             while (isActive) {
@@ -1246,7 +1299,13 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 val nextRemaining = (current.delayRemainingMs - tickMs).coerceAtLeast(0L)
                 _uiState.update { it.copy(delayRemainingMs = nextRemaining) }
                 if (nextRemaining <= 0L) {
-                    startNextRepetitionImmediately()
+                    val action = delayFollowUpAction
+                    delayFollowUpAction = DelayFollowUpAction.NEXT_REPETITION
+                    if (action == DelayFollowUpAction.NEXT_SONG) {
+                        handleAllRepetitionsCompleted()
+                    } else {
+                        startNextRepetitionImmediately()
+                    }
                     break
                 }
             }
@@ -1256,6 +1315,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     private fun cancelDelayCountdown() {
         delayCountdownJob?.cancel()
         delayCountdownJob = null
+        delayFollowUpAction = DelayFollowUpAction.NEXT_REPETITION
     }
 
     private fun startNextRepetitionImmediately() {
@@ -1327,61 +1387,49 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         return com.example.model.sortSongs(fallback, state.sortOption, state.sortDirection)
     }
 
+    private fun resolveNextSongAfterLoopCompletion(state: PlayerUiState): LocalSong? {
+        val queue = getActiveQueue(state)
+        if (queue.isEmpty()) return null
+        val currentIdx = queue.indexOfFirst { it.id == state.currentSong?.id }
+        return when (state.loopConfig.afterCompletionAction) {
+            AfterLoopAction.STOP -> null
+            AfterLoopAction.NEXT_SONG -> {
+                if (currentIdx >= 0 && currentIdx + 1 < queue.size) queue[currentIdx + 1] else null
+            }
+            AfterLoopAction.REPEAT_PLAYLIST -> {
+                val nextIndex = if (currentIdx >= 0) (currentIdx + 1) % queue.size else 0
+                queue[nextIndex]
+            }
+        }
+    }
+
     private fun handleAllRepetitionsCompleted() {
         val state = _uiState.value
         val cfg = state.loopConfig
-        val queue = getActiveQueue(state)
-        val currentIdx = queue.indexOfFirst { it.id == state.currentSong?.id }
+        val nextSong = resolveNextSongAfterLoopCompletion(state)
 
-        when (cfg.afterCompletionAction) {
-            AfterLoopAction.STOP -> {
-                val startMs = cfg.sectionStartMs
-                runCatching { mediaPlayer?.seekTo(startMs.toInt()) }
-                _uiState.update {
-                    it.copy(
-                        phase = PlaybackPhase.COMPLETED_ALL_LOOPS,
-                        currentPositionMs = startMs,
-                        statusBannerMessage = null,
-                        playbackStateSyncNonce = it.playbackStateSyncNonce + 1
-                    )
-                }
-            }
-            AfterLoopAction.NEXT_SONG -> {
-                if (currentIdx >= 0 && currentIdx + 1 < queue.size) {
-                    val nextSong = queue[currentIdx + 1]
-                    selectSongInternal(
-                        song = nextSong,
-                        playlistName = state.currentPlaylistName,
-                        folderName = nextSong.folderName,
-                        autoPlay = true,
-                        preserveQueueAndSession = true,
-                        overrideLoopConfig = state.loopConfig
-                    )
-                } else {
-                    runCatching { mediaPlayer?.seekTo(cfg.sectionStartMs.toInt()) }
-                    _uiState.update {
-                        it.copy(
-                            phase = PlaybackPhase.COMPLETED_ALL_LOOPS,
-                            currentPositionMs = cfg.sectionStartMs,
-                            statusBannerMessage = null,
-                            playbackStateSyncNonce = it.playbackStateSyncNonce + 1
-                        )
-                    }
-                }
-            }
-            AfterLoopAction.REPEAT_PLAYLIST -> {
-                if (queue.isNotEmpty()) {
-                    val nextIndex = if (currentIdx >= 0) (currentIdx + 1) % queue.size else 0
-                    val nextSong = queue[nextIndex]
-                    selectSongInternal(
-                        song = nextSong,
-                        playlistName = state.currentPlaylistName,
-                        folderName = nextSong.folderName,
-                        autoPlay = true,
-                        preserveQueueAndSession = true,
-                        overrideLoopConfig = state.loopConfig
-                    )
-                }
+        if (nextSong != null) {
+            selectSongInternal(
+                song = nextSong,
+                playlistName = state.currentPlaylistName,
+                folderName = nextSong.folderName,
+                autoPlay = true,
+                preserveQueueAndSession = true,
+                overrideLoopConfig = state.loopConfig
+            )
+        } else {
+            val startMs = cfg.sectionStartMs
+            runCatching { mediaPlayer?.seekTo(startMs.toInt()) }
+            _uiState.update {
+                it.copy(
+                    phase = PlaybackPhase.COMPLETED_ALL_LOOPS,
+                    currentPositionMs = startMs,
+                    delayRemainingMs = 0L,
+                    delayTotalMs = 0L,
+                    isDelayPaused = false,
+                    statusBannerMessage = null,
+                    playbackStateSyncNonce = it.playbackStateSyncNonce + 1
+                )
             }
         }
     }
@@ -1447,9 +1495,17 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         updateLoopConfig { it.copy(playbackSpeed = clamped) }
         val mp = mediaPlayer
-        if (mp != null && isPlayerPrepared && mp.safeIsPlaying() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        if (
+            mp != null &&
+            isPlayerPrepared &&
+            nativePlayerState == NativePlayerState.STARTED &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            abs(clamped - appliedPlaybackSpeed) > 0.001f
+        ) {
             try {
-                mp.playbackParams = PlaybackParams().setSpeed(clamped)
+                val params = runCatching { mp.playbackParams }.getOrElse { PlaybackParams() }
+                mp.playbackParams = params.setSpeed(clamped)
+                appliedPlaybackSpeed = clamped
             } catch (_: Exception) {
             }
         }
@@ -1735,8 +1791,11 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     private fun releaseMediaPlayer() {
         val mp = mediaPlayer
         val wasPrepared = isPlayerPrepared
+        val wasStarted = nativePlayerState == NativePlayerState.STARTED
         mediaPlayer = null
         isPlayerPrepared = false
+        nativePlayerState = NativePlayerState.IDLE
+        appliedPlaybackSpeed = 1.0f
         effectsController.release()
         if (mp != null) {
             try {
@@ -1745,10 +1804,8 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                 mp.setOnErrorListener(null)
             } catch (_: Exception) {
             }
-            if (wasPrepared) {
-                runCatching {
-                    if (mp.safeIsPlaying()) mp.pause()
-                }
+            if (wasPrepared && wasStarted) {
+                runCatching { mp.pause() }
             }
             runCatching { mp.reset() }
             runCatching { mp.release() }
@@ -1789,11 +1846,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         sleepTimerJob = null
         cancelDelayCountdown()
         stopPositionTicker()
-        runCatching {
-            if (mediaPlayer?.safeIsPlaying() == true) {
-                mediaPlayer?.pause()
-            }
-        }
+        pauseNativePlayer(mediaPlayer)
         _uiState.update {
             it.copy(
                 phase = PlaybackPhase.PAUSED,

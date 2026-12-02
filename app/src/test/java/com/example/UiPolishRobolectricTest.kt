@@ -443,4 +443,57 @@ class UiPolishRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Star on GitHub", substring = true).assertIsDisplayed()
     }
+
+    @Test
+    fun `StudioPlayerScreen delay countdown banner shows Pause timer without +5s or Skip buttons`() {
+        val song = sampleSong("s1", "010001")
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                StudioPlayerScreen(
+                    uiState = PlayerUiState(
+                        songs = listOf(song),
+                        currentSong = song,
+                        trackDurationMs = 15_000L,
+                        currentPositionMs = 0L,
+                        phase = PlaybackPhase.WAITING_DELAY,
+                        delayTotalMs = 3_000L,
+                        delayRemainingMs = 1_600L,
+                        loopConfig = LoopConfig(repeatCount = 3, delaySeconds = 3)
+                    ),
+                    onTogglePlayPause = {},
+                    onSeekTo = {},
+                    onSkipBackward = {},
+                    onSkipForward = {},
+                    onPreviousSong = {},
+                    onNextSong = {},
+                    onResetLoopProgress = {},
+                    onSkipDelayNow = {},
+                    onAddExtraDelay = {},
+                    onSetRepeatCount = {},
+                    onIncrementRepeatCount = {},
+                    onSetDelaySeconds = {},
+                    onIncrementDelaySeconds = {},
+                    onSetMatchTrackDuration = {},
+                    onSetPlaybackSpeed = {},
+                    onSetAfterLoopAction = {},
+                    onMarkSectionStart = {},
+                    onMarkSectionEnd = {},
+                    onClearAbSection = {},
+                    onSaveConfigToSong = {},
+                    onPickAudioFiles = {},
+                    onOpenLibraryTab = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("delay_countdown_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("delay_remaining_text").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pause 01.6s").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("add_extra_delay_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("skip_delay_now_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("+5s").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Skip").assertDoesNotExist()
+    }
 }

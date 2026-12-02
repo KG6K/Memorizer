@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +67,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -628,18 +626,12 @@ fun AboutAppDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // App Logo
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(16.dp),
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_memorizer_logo),
+                    contentDescription = "Memorizer Logo",
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(56.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_launcher_icon_1794082290110),
-                        contentDescription = "Memorizer Logo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                )
 
                 // App Title & Package
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

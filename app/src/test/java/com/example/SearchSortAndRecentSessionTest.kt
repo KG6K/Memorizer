@@ -376,4 +376,84 @@ class SearchSortAndRecentSessionTest {
         assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.Typography.bodyMedium.fontFamily)
         assertEquals(androidx.compose.ui.text.font.FontFamily.Default, com.example.ui.theme.Typography.labelSmall.fontFamily)
     }
+
+    @Test
+    fun `auto-advancing between songs waits the same pause delay while keeping finished song shown and manual Next stays instant`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val songs = listOf(
+            sampleSong("s1", title = "Ayah 1", durationMs = 1_200L, folderName = "001_Fatiha"),
+            sampleSong("s2", title = "Ayah 2", durationMs = 1_500L, folderName = "001_Fatiha")
+        )
+        val repo = SongRepository(app)
+        repo.saveSongs(songs)
+        repo.saveSortOption(SortOption.NAME)
+        repo.saveSortDirection(SortDirection.ASCENDING)
+
+        val engine = AudioPlaybackEngine.getInstance(app)
+        try {
+            val loadDeadline = System.currentTimeMillis() + 3_000L
+            while (engine.uiState.value.songs.size < 2 && System.currentTimeMillis() < loadDeadline) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(25L)
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            // 1. Fixed delay (1s) with 1x repeat on NEXT_SONG: keeps Ayah 1 during pause, then switches to Ayah 2
+            engine.playFolder("001_Fatiha")
+            engine.setRepeatCount(1)
+            engine.setDelaySeconds(1)
+            engine.setAfterCompletionAction(AfterLoopAction.NEXT_SONG)
+            assertEquals("s1", engine.uiState.value.currentSong?.id)
+
+            engine.onCurrentRepetitionFinished()
+            assertEquals(com.example.model.PlaybackPhase.WAITING_DELAY, engine.uiState.value.phase)
+            assertEquals("s1", engine.uiState.value.currentSong?.id)
+            assertEquals(1_000L, engine.uiState.value.delayTotalMs)
+
+            // Advance Robolectric main looper clock so 1s inter-song pause countdown ticks to completion
+            val mainLooperShadow = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            repeat(25) {
+                if (engine.uiState.value.currentSong?.id == "s2") return@repeat
+                mainLooperShadow.idleFor(java.time.Duration.ofMillis(50L))
+            }
+            mainLooperShadow.idle()
+            assertEquals("s2", engine.uiState.value.currentSong?.id)
+            assertEquals(0L, engine.uiState.value.delayRemainingMs)
+
+            // 2. Last track under NEXT_SONG has no next song -> completes immediately with NO dead pause
+            engine.onCurrentRepetitionFinished()
+            assertEquals(com.example.model.PlaybackPhase.COMPLETED_ALL_LOOPS, engine.uiState.value.phase)
+            assertEquals(0L, engine.uiState.value.delayTotalMs)
+
+            // 3. REPEAT_PLAYLIST on last track -> pauses before wrapping to s1, and manual Next cancels pause instantly
+            engine.setAfterCompletionAction(AfterLoopAction.REPEAT_PLAYLIST)
+            engine.onCurrentRepetitionFinished()
+            assertEquals(com.example.model.PlaybackPhase.WAITING_DELAY, engine.uiState.value.phase)
+            assertEquals("s2", engine.uiState.value.currentSong?.id)
+            assertEquals(1_000L, engine.uiState.value.delayTotalMs)
+
+            engine.playNextSong()
+            assertEquals("s1", engine.uiState.value.currentSong?.id)
+            assertEquals(0L, engine.uiState.value.delayRemainingMs)
+
+            // 4. Echo mode (matchTrackDurationDelay = true) applies finished song's duration (1200ms) before advancing
+            engine.setMatchTrackDurationDelay(true)
+            engine.onCurrentRepetitionFinished()
+            assertEquals(com.example.model.PlaybackPhase.WAITING_DELAY, engine.uiState.value.phase)
+            assertEquals("s1", engine.uiState.value.currentSong?.id)
+            assertEquals(1_200L, engine.uiState.value.delayTotalMs)
+
+            // 5. AfterLoopAction.STOP skips inter-song pause and stops immediately
+            engine.setAfterCompletionAction(AfterLoopAction.STOP)
+            engine.selectSong(songs.first(), playlistName = "Folder: 001_Fatiha", folderName = "001_Fatiha", autoPlay = false)
+            engine.setRepeatCount(1)
+            engine.setDelaySeconds(2)
+            engine.setAfterCompletionAction(AfterLoopAction.STOP)
+            engine.onCurrentRepetitionFinished()
+            assertEquals(com.example.model.PlaybackPhase.COMPLETED_ALL_LOOPS, engine.uiState.value.phase)
+            assertEquals(0L, engine.uiState.value.delayTotalMs)
+        } finally {
+            engine.stopAndReleaseForTaskRemoved()
+        }
+    }
 }

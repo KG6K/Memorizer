@@ -447,9 +447,7 @@ fun StudioPlayerScreen(
                     if (uiState.phase == PlaybackPhase.WAITING_DELAY) {
                         DelayCountdownBanner(
                             uiState = uiState,
-                            onSkipDelayNow = onSkipDelayNow,
-                            onTogglePauseDelay = onTogglePlayPause,
-                            onAddExtraDelay = onAddExtraDelay
+                            onTogglePauseDelay = onTogglePlayPause
                         )
                     }
                 }
@@ -1980,9 +1978,7 @@ private fun DelayIntervalDialog(
 @Composable
 private fun DelayCountdownBanner(
     uiState: PlayerUiState,
-    onSkipDelayNow: () -> Unit,
-    onTogglePauseDelay: () -> Unit,
-    onAddExtraDelay: () -> Unit
+    onTogglePauseDelay: () -> Unit
 ) {
     val progress = if (uiState.delayTotalMs > 0L) {
         (uiState.delayRemainingMs.toFloat() / uiState.delayTotalMs.toFloat()).coerceIn(0f, 1f)
@@ -2027,51 +2023,5 @@ private fun DelayCountdownBanner(
             color = MaterialTheme.colorScheme.secondary,
             trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
         )
-
-        Surface(
-            onClick = onAddExtraDelay,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier
-                .height(22.dp)
-                .testTag("add_extra_delay_button")
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 6.dp)
-            ) {
-                Text(
-                    text = "+5s",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-
-        Surface(
-            onClick = onSkipDelayNow,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier
-                .height(22.dp)
-                .testTag("skip_delay_now_button")
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            ) {
-                Text(
-                    text = "Skip",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
     }
 }
