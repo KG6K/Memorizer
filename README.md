@@ -17,7 +17,7 @@ Built with **Jetpack Compose** and **Material Design 3**, Memorizer offers an in
 - **Repetition Multipliers**: Repeat any track or section 1x, 2x, 3x, 5x, 10x, or infinitely.
 - **Inter-Loop Delay (Pause Countdown)**: Insert a customizable silent pause (e.g., 3s, 5s, 10s) between each repetition to recite or recall before hearing it again.
 - **Echo Mode (Match Duration)**: Automatically matches the silent delay to the exact duration of the track or selected section, giving you a 1:1 window to repeat the audio back out loud.
-- **A–B Section Looping**: Pinpoint exact timestamps within a track to practice difficult phrases without replaying the entire file.
+
 - **Speed Pitch & Tempo Control**: Slow down complex phrases to 0.5x–0.8x or speed up review to 1.25x–2.0x.
 
 ### 📑 Multi-Select & Range Selection
