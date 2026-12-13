@@ -7,6 +7,7 @@ import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import com.example.BuildConfig
 import com.example.data.SongRepository
 import com.example.model.AfterLoopAction
@@ -112,6 +113,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     private var delayFollowUpAction: DelayFollowUpAction = DelayFollowUpAction.NEXT_REPETITION
     private var sleepTimerJob: Job? = null
     private var scanLibraryJob: Job? = null
+    private var externalPlaybackJob: Job? = null
     private var isPlayerPrepared = false
     private var nativePlayerState: NativePlayerState = NativePlayerState.IDLE
     private var appliedPlaybackSpeed: Float = 1.0f
@@ -132,24 +134,44 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
             val firstSong = initialSongs.firstOrNull()
             val activeConfig = firstSong?.savedLoopConfig ?: initialConfig
 
-            _uiState.value = PlayerUiState(
-                songs = initialSongs,
-                playlists = initialPlaylists,
-                sortOption = initialSortOption,
-                sortDirection = initialSortDirection,
-                recentSessions = initialRecentSessions,
-                scanFolders = initialScanFolders,
-                currentSong = firstSong,
-                currentFolderName = firstSong?.folderName ?: "",
-                currentPlaylistName = "All Songs",
-                loopConfig = activeConfig,
-                trackDurationMs = firstSong?.durationMs ?: 0L,
-                presets = initialPresets,
-                volumePercent = initialSysVol,
-                isMuted = initialSysVol == 0
-            )
+            var preserveExternal = false
+            _uiState.update { existing ->
+                val hasExternal = ExternalAudioCacheHelper.isExternalSong(existing.currentSong)
+                preserveExternal = hasExternal
+                if (hasExternal) {
+                    existing.copy(
+                        songs = initialSongs,
+                        playlists = initialPlaylists,
+                        sortOption = initialSortOption,
+                        sortDirection = initialSortDirection,
+                        recentSessions = initialRecentSessions,
+                        scanFolders = initialScanFolders,
+                        loopConfig = initialConfig.copy(sectionStartMs = 0L, sectionEndMs = null),
+                        presets = initialPresets,
+                        volumePercent = initialSysVol,
+                        isMuted = initialSysVol == 0
+                    )
+                } else {
+                    PlayerUiState(
+                        songs = initialSongs,
+                        playlists = initialPlaylists,
+                        sortOption = initialSortOption,
+                        sortDirection = initialSortDirection,
+                        recentSessions = initialRecentSessions,
+                        scanFolders = initialScanFolders,
+                        currentSong = firstSong,
+                        currentFolderName = firstSong?.folderName ?: "",
+                        currentPlaylistName = "All Songs",
+                        loopConfig = activeConfig,
+                        trackDurationMs = firstSong?.durationMs ?: 0L,
+                        presets = initialPresets,
+                        volumePercent = initialSysVol,
+                        isMuted = initialSysVol == 0
+                    )
+                }
+            }
 
-            if (firstSong != null) {
+            if (!preserveExternal && firstSong != null) {
                 prepareSongInternal(firstSong, autoPlay = false, resetIteration = true)
             }
 
@@ -267,8 +289,12 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                     return@withContext
                 }
                 val prevCurrent = _uiState.value.currentSong
-                val currentStillValid = prevCurrent != null && scopedSongs.any { it.id == prevCurrent.id }
-                val nextCurrent = if (currentStillValid) {
+                val isExternalActive = ExternalAudioCacheHelper.isExternalSong(prevCurrent)
+                val currentStillValid = isExternalActive ||
+                    (prevCurrent != null && scopedSongs.any { it.id == prevCurrent.id })
+                val nextCurrent = if (isExternalActive) {
+                    prevCurrent
+                } else if (currentStillValid) {
                     scopedSongs.first { it.id == prevCurrent!!.id }
                 } else if (switchToFirstIfNeeded || prevCurrent == null) {
                     scopedSongs.firstOrNull()
@@ -289,7 +315,11 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                         },
                         trackDurationMs = if (currentStillValid) state.trackDurationMs else (nextCurrent?.durationMs ?: 0L),
                         expandedFolder = state.expandedFolder?.takeIf { exp -> scopedSongs.any { it.folderName == exp } },
-                        statusBannerMessage = "Loaded ${scopedSongs.size} track(s) from ${updatedEntries.size} selected folder(s)"
+                        statusBannerMessage = if (isExternalActive) {
+                            state.statusBannerMessage
+                        } else {
+                            "Loaded ${scopedSongs.size} track(s) from ${updatedEntries.size} selected folder(s)"
+                        }
                     )
                 }
 
@@ -356,7 +386,9 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
 
             withContext(Dispatchers.Main) {
                 val prevCurrent = _uiState.value.currentSong
-                val currentValid = prevCurrent != null && mergedSongs.any { it.id == prevCurrent.id }
+                val isExternalActive = ExternalAudioCacheHelper.isExternalSong(prevCurrent)
+                val currentValid = isExternalActive ||
+                    (prevCurrent != null && mergedSongs.any { it.id == prevCurrent.id })
                 val first = mergedSongs.firstOrNull()
                 val targetSong = if (currentValid) prevCurrent else first
                 _uiState.update {
@@ -366,7 +398,7 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
                         currentSong = targetSong,
                         currentFolderName = if (currentValid) it.currentFolderName else (targetSong?.folderName ?: ""),
                         trackDurationMs = if (currentValid) it.trackDurationMs else (targetSong?.durationMs ?: 0L),
-                        statusBannerMessage = if (replaceExisting) {
+                        statusBannerMessage = if (replaceExisting && !isExternalActive) {
                             "Scanned ${mergedSongs.size} track(s) from all device audio"
                         } else {
                             it.statusBannerMessage
@@ -424,6 +456,102 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         }
     }
 
+    fun playExternalAudioUri(
+        uri: Uri,
+        preOpenedPfd: ParcelFileDescriptor? = null,
+        displayName: String? = null,
+        mimeType: String? = null
+    ) {
+        externalPlaybackJob?.cancel()
+        cancelDelayCountdown()
+        stopPositionTicker()
+
+        val initialName = displayName?.takeIf { it.isNotBlank() }
+            ?: ExternalAudioCacheHelper.resolveDisplayName(appContext, uri)
+        val placeholderSong = LocalSong(
+            id = "${ExternalAudioCacheHelper.EXTERNAL_SONG_ID_PREFIX}pending_${System.currentTimeMillis()}",
+            title = ExternalAudioCacheHelper.stripFileExtension(initialName),
+            artist = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+            album = "",
+            durationMs = 1000L,
+            uriString = uri.toString(),
+            isBuiltInSample = false,
+            folderName = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+            lastPlayedAt = 0L
+        )
+
+        // Immediately claim currentSong as a temporary external track (never added to uiState.songs)
+        // so cold-start library loading or background scans will not override it.
+        _uiState.update { state ->
+            state.copy(
+                currentSong = placeholderSong,
+                currentPlaylistName = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+                currentFolderName = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+                customPlaybackQueue = listOf(placeholderSong),
+                activeRecentSessionKey = null,
+                loopConfig = state.loopConfig.copy(sectionStartMs = 0L, sectionEndMs = null),
+                trackDurationMs = placeholderSong.durationMs,
+                currentPositionMs = 0L,
+                currentIteration = 1,
+                delayRemainingMs = 0L,
+                delayTotalMs = 0L,
+                isDelayPaused = false,
+                errorMessage = null,
+                statusBannerMessage = null,
+                notificationSessionVisible = true,
+                playbackStateSyncNonce = state.playbackStateSyncNonce + 1
+            )
+        }
+
+        externalPlaybackJob = engineScope.launch {
+            val resolvedSong = withContext(Dispatchers.IO) {
+                ExternalAudioCacheHelper.prepareExternalSong(
+                    context = appContext,
+                    sourceUri = uri,
+                    preOpenedPfd = preOpenedPfd,
+                    fallbackDisplayName = initialName,
+                    mimeType = mimeType
+                )
+            }
+            if (!isActive) return@launch
+
+            if (resolvedSong == null) {
+                _uiState.update {
+                    it.copy(
+                        phase = PlaybackPhase.IDLE,
+                        errorMessage = "Unable to open audio file from file manager.",
+                        notificationSessionVisible = false,
+                        playbackStateSyncNonce = it.playbackStateSyncNonce + 1
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    currentSong = resolvedSong,
+                    currentPlaylistName = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+                    currentFolderName = ExternalAudioCacheHelper.EXTERNAL_PLAYLIST_NAME,
+                    customPlaybackQueue = listOf(resolvedSong),
+                    activeRecentSessionKey = null,
+                    loopConfig = state.loopConfig.copy(sectionStartMs = 0L, sectionEndMs = null),
+                    trackDurationMs = resolvedSong.durationMs,
+                    currentPositionMs = 0L,
+                    currentIteration = 1,
+                    delayRemainingMs = 0L,
+                    delayTotalMs = 0L,
+                    isDelayPaused = false,
+                    errorMessage = null,
+                    statusBannerMessage = null,
+                    notificationSessionVisible = true,
+                    playbackStateSyncNonce = state.playbackStateSyncNonce + 1
+                )
+            }
+
+            prepareSongInternal(resolvedSong, autoPlay = true, resetIteration = true)
+        }
+    }
+
     fun selectSong(
         song: LocalSong,
         playlistName: String? = null,
@@ -448,6 +576,13 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
         preserveQueueAndSession: Boolean,
         overrideLoopConfig: LoopConfig?
     ) {
+        if (!ExternalAudioCacheHelper.isExternalSong(song)) {
+            externalPlaybackJob?.cancel()
+            externalPlaybackJob = null
+            engineScope.launch(Dispatchers.IO) {
+                ExternalAudioCacheHelper.cleanupExternalCache(appContext)
+            }
+        }
         val state = _uiState.value
         val effectivePlaylist = playlistName ?: state.currentPlaylistName
         val effectiveFolder = folderName ?: song.folderName
@@ -1110,9 +1245,14 @@ class AudioPlaybackEngine private constructor(private val appContext: Context) {
     fun stopAndReleaseForTaskRemoved() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        externalPlaybackJob?.cancel()
+        externalPlaybackJob = null
         cancelDelayCountdown()
         stopPositionTicker()
         releaseMediaPlayer()
+        engineScope.launch(Dispatchers.IO) {
+            ExternalAudioCacheHelper.cleanupExternalCache(appContext)
+        }
         _uiState.update { state ->
             state.copy(
                 phase = if (state.currentSong != null) PlaybackPhase.PAUSED else PlaybackPhase.IDLE,

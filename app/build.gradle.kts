@@ -16,8 +16,8 @@ android {
     applicationId = "io.github.kg6k.memorizer"
     minSdk = 23
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.5"
+    versionCode = 8
+    versionName = "1.6"
 
     val isGitHubReleaseBuild = System.getenv("GITHUB_ACTIONS") == "true"
     buildConfigField("boolean", "INCLUDE_TEST_SONGS", (!isGitHubReleaseBuild).toString())

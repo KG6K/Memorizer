@@ -19,9 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
@@ -123,6 +127,28 @@ fun PlaylistsTabScreen(
     }
     var playlistForAddingSongs by remember { mutableStateOf<Playlist?>(null) }
     val selectionState = rememberSongSelection()
+    val allDisplayedPlaylistSongs = remember(playlists, playlistSongsById) {
+        playlists.flatMap { pl -> playlistSongsById[pl.id] ?: emptyList() }.distinctBy { it.id }
+    }
+    val rangeOrderedPlaylistSongs = remember(
+        allDisplayedPlaylistSongs,
+        playlistSongsById,
+        uiState.expandedPlaylistId,
+        selectionState.selectedIds
+    ) {
+        val expandedSongs = uiState.expandedPlaylistId?.let { playlistSongsById[it] }.orEmpty()
+        if (expandedSongs.isNotEmpty() &&
+            selectionState.selectedIds.isNotEmpty() &&
+            selectionState.selectedIds.all { id -> expandedSongs.any { it.id == id } }
+        ) {
+            expandedSongs
+        } else {
+            allDisplayedPlaylistSongs
+        }
+    }
+    val selectionRangeGap = remember(rangeOrderedPlaylistSongs, selectionState.selectedIds) {
+        computeSelectionRangeGap(rangeOrderedPlaylistSongs, selectionState.selectedIds)
+    }
     val currentSongId = uiState.currentSong?.id
     val isPlaybackActive = uiState.phase == PlaybackPhase.PLAYING ||
         uiState.phase == PlaybackPhase.WAITING_DELAY
@@ -135,13 +161,16 @@ fun PlaylistsTabScreen(
         SongMultiSelectionBar(
             selectedCount = selectionState.selectedIds.size,
             onClearSelection = selectionState.onClear,
+            showSelectBetween = selectionRangeGap.hasGap,
+            unselectedBetweenCount = selectionRangeGap.unselectedBetweenCount,
+            onSelectBetween = {
+                selectionState.onSelectBetween(rangeOrderedPlaylistSongs)
+            },
             onSelectAll = {
-                val allSongs = playlistSongsById.values.flatten().distinctBy { it.id }
-                selectionState.onSelectAll(allSongs)
+                selectionState.onSelectAll(allDisplayedPlaylistSongs)
             },
             onPlaySelected = {
-                val allSongs = playlistSongsById.values.flatten().distinctBy { it.id }
-                val selected = allSongs.filter { it.id in selectionState.selectedIds }
+                val selected = rangeOrderedPlaylistSongs.filter { it.id in selectionState.selectedIds }
                 if (selected.isNotEmpty()) {
                     val expandedPl = uiState.expandedPlaylistId?.let { id ->
                         playlists.firstOrNull { it.id == id }
@@ -194,16 +223,17 @@ fun PlaylistsTabScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
             // Create Playlist Action Row
             item(key = "create_playlist_action_row") {
                 Button(
                     onClick = onCreatePlaylistClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .padding(bottom = 12.dp)
+                        .height(48.dp)
                         .testTag("create_playlist_button")
                 ) {
                     Icon(
@@ -220,7 +250,7 @@ fun PlaylistsTabScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 2.dp),
+                        .padding(top = 2.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -237,11 +267,11 @@ fun PlaylistsTabScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 12.dp),
+                            .padding(top = 8.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(ExpressiveGroupTokens.SectionCornerRadius)
                     ) {
                         Column(
                             modifier = Modifier
@@ -274,7 +304,8 @@ fun PlaylistsTabScreen(
                     }
                 }
             } else {
-                playlists.forEach { playlist ->
+                val totalPlaylists = playlists.size
+                playlists.forEachIndexed { playlistIndex, playlist ->
                     val playlistSongs = playlistSongsById[playlist.id] ?: emptyList()
                     val isExpanded = if (normalizedQuery.isNotBlank()) {
                         true
@@ -282,13 +313,29 @@ fun PlaylistsTabScreen(
                         uiState.expandedPlaylistId == playlist.id
                     }
                     val isCurrentPlaylist = uiState.currentPlaylistName == playlist.name
+                    val headerShape = expressiveExpandableHeaderShape(
+                        index = playlistIndex,
+                        count = totalPlaylists,
+                        isExpandedWithChildren = isExpanded
+                    )
 
                     item(key = "playlist_header_${playlist.id}", contentType = "playlist_header") {
+                        val playlistContainerColor = (
+                            if (isCurrentPlaylist) {
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                            }
+                        ).compositeOver(MaterialTheme.colorScheme.background)
+
                         PlaylistHeaderCard(
                             playlist = playlist,
                             songCount = playlistSongs.size,
                             isExpanded = isExpanded,
                             isCurrentPlaylist = isCurrentPlaylist,
+                            shape = headerShape,
+                            containerColor = playlistContainerColor,
+                            topSpacing = if (playlistIndex > 0) ExpressiveGroupTokens.ItemGap else 0.dp,
                             onToggleExpand = { onToggleExpandPlaylist(playlist.id) },
                             onPlayPlaylist = { onPlayPlaylist(playlist) },
                             onAddSongsClick = { playlistForAddingSongs = playlist },
@@ -298,18 +345,41 @@ fun PlaylistsTabScreen(
 
                     if (isExpanded) {
                         item(key = "playlist_add_bar_${playlist.id}") {
+                            val playlistContainerColor = (
+                                if (isCurrentPlaylist) {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                }
+                            ).compositeOver(MaterialTheme.colorScheme.background)
+                            val addBarShellShape = expressiveExpandableChildShellShape(
+                                parentIndex = playlistIndex,
+                                parentCount = totalPlaylists,
+                                isLastChild = playlistSongs.isEmpty()
+                            )
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp),
+                                    .background(color = playlistContainerColor, shape = addBarShellShape)
+                                    .padding(
+                                        start = ExpressiveGroupTokens.ExpandedInnerPadding,
+                                        end = ExpressiveGroupTokens.ExpandedInnerPadding,
+                                        top = 0.dp,
+                                        bottom = if (playlistSongs.isEmpty()) {
+                                            ExpressiveGroupTokens.ExpandedInnerPadding
+                                        } else {
+                                            8.dp
+                                        }
+                                    ),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 FilledTonalButton(
                                     onClick = { playlistForAddingSongs = playlist },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(38.dp)
+                                        .height(40.dp)
                                         .testTag("add_songs_to_playlist_${playlist.id}"),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
                                 ) {
@@ -327,18 +397,37 @@ fun PlaylistsTabScreen(
                                         text = "No songs in this playlist yet. Tap 'Add Songs to Playlist' above.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
                                     )
                                 }
                             }
                         }
 
                         if (playlistSongs.isNotEmpty()) {
-                            items(
+                            itemsIndexed(
                                 items = playlistSongs,
-                                key = { song -> "playlist_${playlist.id}_song_${song.id}" },
-                                contentType = { "playlist_song_row" }
-                            ) { song ->
+                                key = { _, song -> "playlist_${playlist.id}_song_${song.id}" },
+                                contentType = { _, _ -> "playlist_song_row" }
+                            ) { songIdx, song ->
+                                val playlistContainerColor = (
+                                    if (isCurrentPlaylist) {
+                                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                    }
+                                ).compositeOver(MaterialTheme.colorScheme.background)
+                                val isLastSong = songIdx == playlistSongs.lastIndex
+                                val shellShape = expressiveExpandableChildShellShape(
+                                    parentIndex = playlistIndex,
+                                    parentCount = totalPlaylists,
+                                    isLastChild = isLastSong
+                                )
+                                val nestedRowShape = expressiveVerticalGroupShape(
+                                    index = songIdx,
+                                    count = playlistSongs.size,
+                                    outerRadius = ExpressiveGroupTokens.NestedCornerRadius
+                                )
+
                                 PlaylistSongRowItem(
                                     song = song,
                                     playlistSongs = playlistSongs,
@@ -347,6 +436,11 @@ fun PlaylistsTabScreen(
                                     isSelected = song.id in selectionState.selectedIds,
                                     isSelectionMode = selectionState.isSelectionMode,
                                     selectionState = selectionState,
+                                    parentContainerColor = playlistContainerColor,
+                                    shellShape = shellShape,
+                                    rowShape = nestedRowShape,
+                                    isFirstSong = songIdx == 0,
+                                    isLastSong = isLastSong,
                                     onSelectSong = {
                                         onSelectSong(song, playlist.name, song.folderName)
                                     },
@@ -517,6 +611,9 @@ private fun PlaylistHeaderCard(
     songCount: Int,
     isExpanded: Boolean,
     isCurrentPlaylist: Boolean,
+    shape: Shape,
+    containerColor: Color,
+    topSpacing: androidx.compose.ui.unit.Dp,
     onToggleExpand: () -> Unit,
     onPlayPlaylist: () -> Unit,
     onAddSongsClick: () -> Unit,
@@ -527,15 +624,10 @@ private fun PlaylistHeaderCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = topSpacing)
             .testTag("playlist_card_${playlist.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCurrentPlaylist) {
-                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
-            }
-        )
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Row(
             modifier = Modifier
@@ -679,44 +771,61 @@ private fun PlaylistSongRowItem(
     isSelected: Boolean,
     isSelectionMode: Boolean,
     selectionState: SongSelectionState,
+    parentContainerColor: Color,
+    shellShape: Shape,
+    rowShape: Shape,
+    isFirstSong: Boolean,
+    isLastSong: Boolean,
     onSelectSong: () -> Unit,
     onRemoveSong: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
 
-    Row(
+    val rowBackgroundColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (isSelected) {
-                    Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f))
-                } else {
-                    Modifier
-                }
+            .background(color = parentContainerColor, shape = shellShape)
+            .padding(
+                start = ExpressiveGroupTokens.ExpandedInnerPadding,
+                end = ExpressiveGroupTokens.ExpandedInnerPadding,
+                top = if (isFirstSong) 0.dp else ExpressiveGroupTokens.ItemGap,
+                bottom = if (isLastSong) ExpressiveGroupTokens.ExpandedInnerPadding else 0.dp
             )
-            .combinedClickable(
-                onClick = {
-                    if (isSelectionMode) {
-                        selectionState.onToggle(song)
-                    } else {
-                        onSelectSong()
-                    }
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (isSelectionMode) {
-                        selectionState.onRangeSelect(song, playlistSongs)
-                    } else {
-                        selectionState.onToggle(song)
-                    }
-                }
-            )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .background(rowBackgroundColor)
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            selectionState.onToggle(song)
+                        } else {
+                            onSelectSong()
+                        }
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (isSelectionMode) {
+                            selectionState.onRangeSelect(song, playlistSongs)
+                        } else {
+                            selectionState.onToggle(song)
+                        }
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (isSelectionMode) {
                 SelectionCheckBadge(isSelected = isSelected)
             } else {
@@ -764,5 +873,6 @@ private fun PlaylistSongRowItem(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
     }
 }

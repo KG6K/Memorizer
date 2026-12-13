@@ -26,4 +26,12 @@
     <string name="about_donate_upi">Donate by UPI</string>
     <string name="about_github_link_copied">GitHub link copied to clipboard</string>
     <string name="about_upi_id_copied">UPI ID copied to clipboard</string>
+    <string name="toast_playing_from_file_manager">Playing in Memorizer: %1$s</string>
+    <string name="toast_unable_to_open_audio">Unable to open audio file in Memorizer</string>
+    <string name="selection_count_label">%1$d selected</string>
+    <string name="selection_between">Between</string>
+    <string name="selection_between_content_desc">Select %1$d songs between selections</string>
+    <string name="selection_all">All</string>
+    <string name="selection_play">Play</string>
+    <string name="selection_clear_content_desc">Clear selection</string>
 </resources>

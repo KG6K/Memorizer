@@ -101,13 +101,9 @@ jobs:
           - **Commit SHA**: \`${GITHUB_SHA}\`
 
           ### What's New in v${VERSION_NAME}
-          - **Custom Memorizer Icon & Theme-Matched Logos**: Updated the adaptive launcher icon, Android 13+ monochrome icon, legacy launcher densities, Main Activity top bar logo, and About dialog logo using the custom vector Memorizer brain-and-loop mark.
-          - **Consistent Inter-Song Pause Delay**: Auto-advancing between consecutive songs now applies the same configured pause delay (fixed seconds or Echo mode) as single-song loops, while manual Next/Previous taps switch immediately.
-          - **Streamlined Studio Player Pause Banner**: Removed unnecessary \`+5s\` and \`Skip\` buttons from the pause countdown row for a cleaner, distraction-free listening experience.
-          - **Accurate Folder, Album & Playlist Sort Playback**: Fixed Android 11 queue ordering so playback always follows the active sort option and natural alphanumeric sorting.
-          - **Native Android System Font**: Switched app typography to follow the device's system font cleanly.
-          - **MediaPlayer Lifecycle Stability Fix**: Resolved \`MediaPlayerNative\` internal/external state mismatch errors during playback transitions and speed changes.
-          - **Termux & Multi-Environment Build Guide**: Added collapsible build instructions for Termux, Android Studio, Linux, macOS, Windows, and GitHub Actions in \`README.md\`.
+          - **Background Playback from File Managers ("Open with Memorizer")**: Open audio files directly from Android file managers via **Open with Memorizer** to play immediately in the background with full media notification controls—without leaving your file manager or cluttering your library or recent history.
+          - **Contextual "Between" Range Selection Button**: Selecting two or more non-adjacent songs (such as Song A and Song F) reveals a one-tap **Between** button right next to **All** and **Play** across **Folders**, **Playlists**, **Albums/Singers**, and the **Create New Playlist** dialog, selecting every track from first to last in displayed order.
+          - **Material 3 Expressive Grouped Cards Across Library & Settings**: Redesigned **Folders**, **Playlists**, **Albums/Singers**, **Recent**, and **Settings** with tight \`2dp\` segmented card groups, contrasting nested grouped song cards inside expanded folders/playlists/albums, vertical grouped **Theme** (**System**, **Dark**, **Light**) and **Scan Folders** rows, and a unified 3-section **Settings** card stack with rounded outer corners and sharp \`0dp\` middle edges.
 
           ### Artifacts & Checksums (SHA-256)
           | File | Size | SHA-256 Checksum |

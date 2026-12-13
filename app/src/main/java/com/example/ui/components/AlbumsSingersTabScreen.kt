@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AudioFile
@@ -100,6 +103,12 @@ fun AlbumsSingersTabScreen(
         sortAlbumEntries(albumsMap.entries.toList(), uiState.sortOption, uiState.sortDirection)
     }
     val selectionState = rememberSongSelection()
+    val orderedAlbumSongs = remember(sortedAlbumEntries) {
+        sortedAlbumEntries.flatMap { it.value }
+    }
+    val selectionRangeGap = remember(orderedAlbumSongs, selectionState.selectedIds) {
+        computeSelectionRangeGap(orderedAlbumSongs, selectionState.selectedIds)
+    }
     val currentSongId = uiState.currentSong?.id
     val isPlaybackActive = uiState.phase == PlaybackPhase.PLAYING ||
         uiState.phase == PlaybackPhase.WAITING_DELAY
@@ -112,13 +121,16 @@ fun AlbumsSingersTabScreen(
         SongMultiSelectionBar(
             selectedCount = selectionState.selectedIds.size,
             onClearSelection = selectionState.onClear,
+            showSelectBetween = selectionRangeGap.hasGap,
+            unselectedBetweenCount = selectionRangeGap.unselectedBetweenCount,
+            onSelectBetween = {
+                selectionState.onSelectBetween(orderedAlbumSongs)
+            },
             onSelectAll = {
-                val allSongs = sortedAlbumEntries.flatMap { it.value }
-                selectionState.onSelectAll(allSongs)
+                selectionState.onSelectAll(orderedAlbumSongs)
             },
             onPlaySelected = {
-                val allSongs = sortedAlbumEntries.flatMap { it.value }
-                val selected = allSongs.filter { it.id in selectionState.selectedIds }
+                val selected = orderedAlbumSongs.filter { it.id in selectionState.selectedIds }
                 if (selected.isNotEmpty()) {
                     onPlaySelectedSongs(selected)
                     selectionState.onClear()
@@ -159,7 +171,7 @@ fun AlbumsSingersTabScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
             if (sortedAlbumEntries.isEmpty()) {
                 item(key = "empty_albums_card") {
@@ -170,7 +182,7 @@ fun AlbumsSingersTabScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(ExpressiveGroupTokens.SectionCornerRadius)
                     ) {
                         Column(
                             modifier = Modifier
@@ -203,7 +215,8 @@ fun AlbumsSingersTabScreen(
                     }
                 }
             } else {
-                sortedAlbumEntries.forEach { (albumName, songs) ->
+                val totalAlbums = sortedAlbumEntries.size
+                sortedAlbumEntries.forEachIndexed { albumIndex, (albumName, songs) ->
                     val isExpanded = if (normalizedQuery.isNotBlank()) {
                         true
                     } else {
@@ -211,14 +224,31 @@ fun AlbumsSingersTabScreen(
                     }
                     val isCurrentAlbum = songs.any { it.id == currentSongId }
                     val mainArtist = songs.firstOrNull()?.artist ?: ""
+                    val hasExpandedChildren = isExpanded && songs.isNotEmpty()
+                    val headerShape = expressiveExpandableHeaderShape(
+                        index = albumIndex,
+                        count = totalAlbums,
+                        isExpandedWithChildren = hasExpandedChildren
+                    )
 
                     item(key = "album_header_$albumName", contentType = "album_header") {
+                        val albumContainerColor = (
+                            if (isCurrentAlbum) {
+                                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                            }
+                        ).compositeOver(MaterialTheme.colorScheme.background)
+
                         AlbumHeaderCard(
                             albumName = albumName,
                             mainArtist = mainArtist,
                             songCount = songs.size,
                             isExpanded = isExpanded,
                             isCurrentAlbum = isCurrentAlbum,
+                            shape = headerShape,
+                            containerColor = albumContainerColor,
+                            topSpacing = if (albumIndex > 0) ExpressiveGroupTokens.ItemGap else 0.dp,
                             onToggleExpand = {
                                 expandedItemKey = if (isExpanded) null else "album_$albumName"
                             },
@@ -231,11 +261,30 @@ fun AlbumsSingersTabScreen(
                     }
 
                     if (isExpanded) {
-                        items(
+                        itemsIndexed(
                             items = songs,
-                            key = { song -> "album_${albumName}_song_${song.id}" },
-                            contentType = { "album_song_row" }
-                        ) { song ->
+                            key = { _, song -> "album_${albumName}_song_${song.id}" },
+                            contentType = { _, _ -> "album_song_row" }
+                        ) { songIdx, song ->
+                            val albumContainerColor = (
+                                if (isCurrentAlbum) {
+                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                }
+                            ).compositeOver(MaterialTheme.colorScheme.background)
+                            val isLastSong = songIdx == songs.lastIndex
+                            val shellShape = expressiveExpandableChildShellShape(
+                                parentIndex = albumIndex,
+                                parentCount = totalAlbums,
+                                isLastChild = isLastSong
+                            )
+                            val nestedRowShape = expressiveVerticalGroupShape(
+                                index = songIdx,
+                                count = songs.size,
+                                outerRadius = ExpressiveGroupTokens.NestedCornerRadius
+                            )
+
                             AlbumSongRowItem(
                                 song = song,
                                 songsInAlbum = songs,
@@ -245,6 +294,11 @@ fun AlbumsSingersTabScreen(
                                 isSelected = song.id in selectionState.selectedIds,
                                 isSelectionMode = selectionState.isSelectionMode,
                                 selectionState = selectionState,
+                                parentContainerColor = albumContainerColor,
+                                shellShape = shellShape,
+                                rowShape = nestedRowShape,
+                                isFirstSong = songIdx == 0,
+                                isLastSong = isLastSong,
                                 onSelectSong = onSelectSong,
                                 onAddToPlaylistClick = onAddToPlaylistClick,
                                 onOpenStudioPlayer = onOpenStudioPlayer
@@ -275,21 +329,19 @@ private fun AlbumHeaderCard(
     songCount: Int,
     isExpanded: Boolean,
     isCurrentAlbum: Boolean,
+    shape: Shape,
+    containerColor: Color,
+    topSpacing: androidx.compose.ui.unit.Dp,
     onToggleExpand: () -> Unit,
     onPlayAlbum: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = topSpacing)
             .testTag("album_card_$albumName"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCurrentAlbum) {
-                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
-            }
-        )
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Row(
             modifier = Modifier
@@ -380,6 +432,11 @@ private fun AlbumSongRowItem(
     isSelected: Boolean,
     isSelectionMode: Boolean,
     selectionState: SongSelectionState,
+    parentContainerColor: Color,
+    shellShape: Shape,
+    rowShape: Shape,
+    isFirstSong: Boolean,
+    isLastSong: Boolean,
     onSelectSong: (LocalSong, playlistName: String?, folderName: String?) -> Unit,
     onAddToPlaylistClick: (LocalSong) -> Unit,
     onOpenStudioPlayer: () -> Unit
@@ -387,39 +444,51 @@ private fun AlbumSongRowItem(
     val haptic = LocalHapticFeedback.current
     var showSongMenu by remember { mutableStateOf(false) }
 
-    Row(
+    val rowBackgroundColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (isSelected) {
-                    Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f))
-                } else {
-                    Modifier
-                }
+            .background(color = parentContainerColor, shape = shellShape)
+            .padding(
+                start = ExpressiveGroupTokens.ExpandedInnerPadding,
+                end = ExpressiveGroupTokens.ExpandedInnerPadding,
+                top = if (isFirstSong) 0.dp else ExpressiveGroupTokens.ItemGap,
+                bottom = if (isLastSong) ExpressiveGroupTokens.ExpandedInnerPadding else 0.dp
             )
-            .combinedClickable(
-                onClick = {
-                    if (isSelectionMode) {
-                        selectionState.onToggle(song)
-                    } else {
-                        onSelectSong(song, playlistTitle, song.folderName)
-                    }
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (isSelectionMode) {
-                        selectionState.onRangeSelect(song, songsInAlbum)
-                    } else {
-                        selectionState.onToggle(song)
-                    }
-                }
-            )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .background(rowBackgroundColor)
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            selectionState.onToggle(song)
+                        } else {
+                            onSelectSong(song, playlistTitle, song.folderName)
+                        }
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (isSelectionMode) {
+                            selectionState.onRangeSelect(song, songsInAlbum)
+                        } else {
+                            selectionState.onToggle(song)
+                        }
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (isSelectionMode) {
                 SelectionCheckBadge(isSelected = isSelected)
             } else {
@@ -500,5 +569,6 @@ private fun AlbumSongRowItem(
                     )
                 }
             }
+        }
     }
 }

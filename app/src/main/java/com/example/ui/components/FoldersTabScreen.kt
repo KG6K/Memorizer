@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.ExpandLess
@@ -120,6 +123,12 @@ fun FoldersTabScreen(
         sortFolderGroups(raw, songsByFolder, uiState.sortOption, uiState.sortDirection)
     }
     val selectionState = rememberSongSelection()
+    val orderedFolderSongs = remember(folderGroups, songsByFolder) {
+        folderGroups.flatMap { fg -> songsByFolder[fg.name] ?: emptyList() }
+    }
+    val selectionRangeGap = remember(orderedFolderSongs, selectionState.selectedIds) {
+        computeSelectionRangeGap(orderedFolderSongs, selectionState.selectedIds)
+    }
     val currentSongId = uiState.currentSong?.id
     val isPlaybackActive = uiState.phase == PlaybackPhase.PLAYING ||
         uiState.phase == PlaybackPhase.WAITING_DELAY
@@ -132,13 +141,16 @@ fun FoldersTabScreen(
         SongMultiSelectionBar(
             selectedCount = selectionState.selectedIds.size,
             onClearSelection = selectionState.onClear,
+            showSelectBetween = selectionRangeGap.hasGap,
+            unselectedBetweenCount = selectionRangeGap.unselectedBetweenCount,
+            onSelectBetween = {
+                selectionState.onSelectBetween(orderedFolderSongs)
+            },
             onSelectAll = {
-                val allSongs = folderGroups.flatMap { fg -> songsByFolder[fg.name] ?: emptyList() }
-                selectionState.onSelectAll(allSongs)
+                selectionState.onSelectAll(orderedFolderSongs)
             },
             onPlaySelected = {
-                val allSongs = folderGroups.flatMap { fg -> songsByFolder[fg.name] ?: emptyList() }
-                val selected = allSongs.filter { it.id in selectionState.selectedIds }
+                val selected = orderedFolderSongs.filter { it.id in selectionState.selectedIds }
                 if (selected.isNotEmpty()) {
                     val targetFolder = uiState.expandedFolder
                         ?.takeIf { exp -> selected.all { it.folderName == exp } }
@@ -183,7 +195,7 @@ fun FoldersTabScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
             if (folderGroups.isEmpty()) {
                 item(key = "empty_folders_card") {
@@ -194,7 +206,7 @@ fun FoldersTabScreen(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                         ),
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(ExpressiveGroupTokens.SectionCornerRadius)
                     ) {
                         Column(
                             modifier = Modifier
@@ -227,7 +239,8 @@ fun FoldersTabScreen(
                     }
                 }
             } else {
-                folderGroups.forEach { folder ->
+                val totalFolders = folderGroups.size
+                folderGroups.forEachIndexed { folderIndex, folder ->
                     val songsInFolder = songsByFolder[folder.name] ?: emptyList()
                     val isExpanded = if (normalizedQuery.isNotBlank()) {
                         true
@@ -235,23 +248,59 @@ fun FoldersTabScreen(
                         uiState.expandedFolder == folder.name
                     }
                     val isCurrentFolder = uiState.currentFolderName == folder.name
+                    val hasExpandedChildren = isExpanded && songsInFolder.isNotEmpty()
+                    val headerShape = expressiveExpandableHeaderShape(
+                        index = folderIndex,
+                        count = totalFolders,
+                        isExpandedWithChildren = hasExpandedChildren
+                    )
 
                     item(key = "folder_header_${folder.name}", contentType = "folder_header") {
+                        val folderContainerColor = (
+                            if (isCurrentFolder) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                            }
+                        ).compositeOver(MaterialTheme.colorScheme.background)
+
                         FolderGroupHeaderCard(
                             folder = folder,
                             isExpanded = isExpanded,
                             isCurrentFolder = isCurrentFolder,
+                            shape = headerShape,
+                            containerColor = folderContainerColor,
+                            topSpacing = if (folderIndex > 0) ExpressiveGroupTokens.ItemGap else 0.dp,
                             onToggleExpand = { onToggleExpandFolder(folder.name) },
                             onPlayFolder = { onPlayFolder(folder.name) }
                         )
                     }
 
                     if (isExpanded) {
-                        items(
+                        itemsIndexed(
                             items = songsInFolder,
-                            key = { song -> "folder_${folder.name}_song_${song.id}" },
-                            contentType = { "folder_song_row" }
-                        ) { song ->
+                            key = { _, song -> "folder_${folder.name}_song_${song.id}" },
+                            contentType = { _, _ -> "folder_song_row" }
+                        ) { songIdx, song ->
+                            val folderContainerColor = (
+                                if (isCurrentFolder) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                }
+                            ).compositeOver(MaterialTheme.colorScheme.background)
+                            val isLastSong = songIdx == songsInFolder.lastIndex
+                            val shellShape = expressiveExpandableChildShellShape(
+                                parentIndex = folderIndex,
+                                parentCount = totalFolders,
+                                isLastChild = isLastSong
+                            )
+                            val nestedRowShape = expressiveVerticalGroupShape(
+                                index = songIdx,
+                                count = songsInFolder.size,
+                                outerRadius = ExpressiveGroupTokens.NestedCornerRadius
+                            )
+
                             FolderSongRowItem(
                                 song = song,
                                 songsInFolder = songsInFolder,
@@ -260,6 +309,11 @@ fun FoldersTabScreen(
                                 isSelected = song.id in selectionState.selectedIds,
                                 isSelectionMode = selectionState.isSelectionMode,
                                 selectionState = selectionState,
+                                parentContainerColor = folderContainerColor,
+                                shellShape = shellShape,
+                                rowShape = nestedRowShape,
+                                isFirstSong = songIdx == 0,
+                                isLastSong = isLastSong,
                                 onSelectSong = {
                                     onSelectSong(song, "Folder: ${folder.name}", folder.name)
                                 },
@@ -290,21 +344,19 @@ private fun FolderGroupHeaderCard(
     folder: FolderInfo,
     isExpanded: Boolean,
     isCurrentFolder: Boolean,
+    shape: Shape,
+    containerColor: Color,
+    topSpacing: androidx.compose.ui.unit.Dp,
     onToggleExpand: () -> Unit,
     onPlayFolder: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(top = topSpacing)
             .testTag("folder_group_card_${folder.name}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isCurrentFolder) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
-            }
-        )
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor)
     ) {
         Row(
             modifier = Modifier
@@ -404,6 +456,11 @@ private fun FolderSongRowItem(
     isSelected: Boolean,
     isSelectionMode: Boolean,
     selectionState: SongSelectionState,
+    parentContainerColor: Color,
+    shellShape: Shape,
+    rowShape: Shape,
+    isFirstSong: Boolean,
+    isLastSong: Boolean,
     onSelectSong: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenStudioPlayer: () -> Unit
@@ -411,40 +468,52 @@ private fun FolderSongRowItem(
     val haptic = LocalHapticFeedback.current
     var showSongMenu by remember { mutableStateOf(false) }
 
-    Row(
+    val rowBackgroundColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            .compositeOver(MaterialTheme.colorScheme.surface)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 10.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (isSelected) {
-                    Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f))
-                } else {
-                    Modifier
-                }
+            .background(color = parentContainerColor, shape = shellShape)
+            .padding(
+                start = ExpressiveGroupTokens.ExpandedInnerPadding,
+                end = ExpressiveGroupTokens.ExpandedInnerPadding,
+                top = if (isFirstSong) 0.dp else ExpressiveGroupTokens.ItemGap,
+                bottom = if (isLastSong) ExpressiveGroupTokens.ExpandedInnerPadding else 0.dp
             )
-            .testTag("folder_song_${song.id}")
-            .combinedClickable(
-                onClick = {
-                    if (isSelectionMode) {
-                        selectionState.onToggle(song)
-                    } else {
-                        onSelectSong()
-                    }
-                },
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    if (isSelectionMode) {
-                        selectionState.onRangeSelect(song, songsInFolder)
-                    } else {
-                        selectionState.onToggle(song)
-                    }
-                }
-            )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .background(rowBackgroundColor)
+                .testTag("folder_song_${song.id}")
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            selectionState.onToggle(song)
+                        } else {
+                            onSelectSong()
+                        }
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (isSelectionMode) {
+                            selectionState.onRangeSelect(song, songsInFolder)
+                        } else {
+                            selectionState.onToggle(song)
+                        }
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (isSelectionMode) {
                 SelectionCheckBadge(isSelected = isSelected)
             } else {
@@ -543,5 +612,6 @@ private fun FolderSongRowItem(
                     )
                 }
             }
+        }
     }
 }

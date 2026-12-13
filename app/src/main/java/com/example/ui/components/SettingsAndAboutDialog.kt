@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
@@ -74,6 +75,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,14 +156,19 @@ fun SettingsScreen(
                     .widthIn(max = 640.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(ExpressiveGroupTokens.ItemGap)
             ) {
                 // 1. Scan Folders Card (Selected folders + subfolders to reduce library & scan load)
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
                     ),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = expressiveVerticalGroupShape(
+                        index = 0,
+                        count = 3,
+                        outerRadius = ExpressiveGroupTokens.SectionCornerRadius,
+                        innerRadius = 0.dp
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_scan_folders_card")
@@ -258,11 +265,15 @@ fun SettingsScreen(
                         }
 
                         if (uiState.scanFolders.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveGroupTokens.ItemGap)) {
                                 uiState.scanFolders.forEachIndexed { idx, entry ->
                                     Surface(
                                         color = MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = expressiveVerticalGroupShape(
+                                            index = idx,
+                                            count = uiState.scanFolders.size,
+                                            outerRadius = ExpressiveGroupTokens.NestedCornerRadius
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("scan_folder_item_$idx")
@@ -270,7 +281,7 @@ fun SettingsScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                                                .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
@@ -390,12 +401,17 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Theme Setting Card ("Theme" word only)
+                // 2. Theme Setting Card ("Theme" word only) with vertical grouped rows
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
                     ),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = expressiveVerticalGroupShape(
+                        index = 1,
+                        count = 3,
+                        outerRadius = ExpressiveGroupTokens.SectionCornerRadius,
+                        innerRadius = 0.dp
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_theme_card")
@@ -431,31 +447,42 @@ fun SettingsScreen(
                             )
                         }
 
-                        // 3-way Theme Selection Pills: System, Dark, Light
-                        Row(
+                        // Vertical Expressive Grouped Theme Rows: System, Dark, Light
+                        val themeModes = AppThemeSetting.entries
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(ExpressiveGroupTokens.ItemGap)
                         ) {
-                            AppThemeSetting.values().forEach { mode ->
+                            themeModes.forEachIndexed { idx, mode ->
                                 val isSelected = themeSetting == mode
+                                val rowShape = expressiveVerticalGroupShape(
+                                    index = idx,
+                                    count = themeModes.size,
+                                    outerRadius = ExpressiveGroupTokens.NestedCornerRadius
+                                )
                                 Surface(
                                     onClick = { onSelectThemeSetting(mode) },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = rowShape,
                                     color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
+                                        MaterialTheme.colorScheme.primaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surface
                                     },
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 56.dp)
+                                        .testTag("settings_theme_option_${mode.name.lowercase()}")
+                                        .semantics {
+                                            selected = isSelected
+                                            role = Role.RadioButton
+                                        }
                                 ) {
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 6.dp),
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Icon(
                                             imageVector = when (mode) {
@@ -464,30 +491,65 @@ fun SettingsScreen(
                                                 AppThemeSetting.LIGHT -> Icons.Filled.LightMode
                                             },
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(20.dp),
                                             tint = if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimary
+                                                MaterialTheme.colorScheme.onPrimaryContainer
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             }
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = when (mode) {
-                                                AppThemeSetting.SYSTEM -> "System"
-                                                AppThemeSetting.DARK -> "Dark"
-                                                AppThemeSetting.LIGHT -> "Light"
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = when (mode) {
+                                                    AppThemeSetting.SYSTEM -> "System"
+                                                    AppThemeSetting.DARK -> "Dark"
+                                                    AppThemeSetting.LIGHT -> "Light"
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = when (mode) {
+                                                    AppThemeSetting.SYSTEM -> "Follow device theme"
+                                                    AppThemeSetting.DARK -> "Always dark appearance"
+                                                    AppThemeSetting.LIGHT -> "Always light appearance"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = CircleShape,
+                                                modifier = Modifier.size(22.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = "Selected theme",
+                                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -501,7 +563,12 @@ fun SettingsScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                     ),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = expressiveVerticalGroupShape(
+                        index = 2,
+                        count = 3,
+                        outerRadius = ExpressiveGroupTokens.SectionCornerRadius,
+                        innerRadius = 0.dp
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_about_button")

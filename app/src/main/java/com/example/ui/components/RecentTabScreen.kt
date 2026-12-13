@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AudioFile
@@ -195,7 +197,7 @@ fun RecentTabScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
         if (normalizedQuery.isNotBlank() && recentFolders.isEmpty() && recentPlaylists.isEmpty() && recentSongs.isEmpty()) {
             item(key = "recent_empty_search_card") {
@@ -206,7 +208,7 @@ fun RecentTabScreen(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                     ),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(ExpressiveGroupTokens.SectionCornerRadius)
                 ) {
                     Column(
                         modifier = Modifier
@@ -237,7 +239,10 @@ fun RecentTabScreen(
         } else {
             // Section 1: Recent Playing Folders
             item(key = "recent_folders_section") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -273,12 +278,16 @@ fun RecentTabScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(ExpressiveGroupTokens.ItemGap)
                         ) {
-                            for (item in recentFolders) {
+                            recentFolders.forEachIndexed { idx, item ->
                                 RecentFolderCard(
                                     display = item,
                                     isCurrent = item.folder.name == uiState.currentFolderName,
+                                    shape = expressiveHorizontalGroupShape(
+                                        index = idx,
+                                        count = recentFolders.size
+                                    ),
                                     onOpenFolder = { onOpenFolder(item.folder.name) },
                                     onPlayFolder = { onPlayFolder(item.folder.name) }
                                 )
@@ -290,7 +299,10 @@ fun RecentTabScreen(
 
             // Section 2: Recent Playlists
             item(key = "recent_playlists_section") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -326,12 +338,16 @@ fun RecentTabScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(ExpressiveGroupTokens.ItemGap)
                         ) {
-                            for (item in recentPlaylists) {
+                            recentPlaylists.forEachIndexed { idx, item ->
                                 RecentPlaylistCard(
                                     display = item,
                                     isCurrent = item.playlist.name == uiState.currentPlaylistName,
+                                    shape = expressiveHorizontalGroupShape(
+                                        index = idx,
+                                        count = recentPlaylists.size
+                                    ),
                                     onOpenPlaylist = { onOpenPlaylist(item.playlist.id) },
                                     onPlayPlaylist = { onPlayPlaylist(item.playlist) }
                                 )
@@ -346,7 +362,7 @@ fun RecentTabScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 2.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -366,7 +382,7 @@ fun RecentTabScreen(
                 }
             }
 
-            items(recentSongs, key = { it.id }) { song ->
+            itemsIndexed(recentSongs, key = { _, song -> song.id }) { idx, song ->
                 val isCurrent = song.id == uiState.currentSong?.id
                 val isPlaying = isCurrent && (
                     uiState.phase == PlaybackPhase.PLAYING ||
@@ -376,6 +392,11 @@ fun RecentTabScreen(
                     song = song,
                     isCurrent = isCurrent,
                     isPlaying = isPlaying,
+                    shape = expressiveVerticalGroupShape(
+                        index = idx,
+                        count = recentSongs.size
+                    ),
+                    topSpacing = if (idx > 0) ExpressiveGroupTokens.ItemGap else 0.dp,
                     onSelect = { onSelectSong(song, uiState.currentPlaylistName, song.folderName) },
                     onAddToPlaylist = { onAddToPlaylistClick(song) },
                     onOpenStudioPlayer = onOpenStudioPlayer
@@ -400,6 +421,7 @@ fun RecentTabScreen(
 private fun RecentFolderCard(
     display: RecentFolderDisplay,
     isCurrent: Boolean,
+    shape: Shape,
     onOpenFolder: () -> Unit,
     onPlayFolder: () -> Unit
 ) {
@@ -413,12 +435,12 @@ private fun RecentFolderCard(
         modifier = Modifier
             .width(204.dp)
             .testTag("recent_folder_${folder.name}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = if (isCurrent) {
                 MaterialTheme.colorScheme.secondaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
             }
         )
     ) {
@@ -500,6 +522,7 @@ private fun RecentFolderCard(
 private fun RecentPlaylistCard(
     display: RecentPlaylistDisplay,
     isCurrent: Boolean,
+    shape: Shape,
     onOpenPlaylist: () -> Unit,
     onPlayPlaylist: () -> Unit
 ) {
@@ -513,12 +536,12 @@ private fun RecentPlaylistCard(
         modifier = Modifier
             .width(210.dp)
             .testTag("recent_playlist_${playlist.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = if (isCurrent) {
                 MaterialTheme.colorScheme.tertiaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
             }
         )
     ) {
@@ -604,22 +627,38 @@ private fun RecentSongItemCard(
     song: LocalSong,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    shape: Shape,
+    topSpacing: androidx.compose.ui.unit.Dp,
     onSelect: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onOpenStudioPlayer: () -> Unit
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    Row(
+    val cardContainerColor = (
+        if (isCurrent) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+        }
+    ).compositeOver(MaterialTheme.colorScheme.background)
+
+    Surface(
+        onClick = onSelect,
+        shape = shape,
+        color = cardContainerColor,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 4.dp, vertical = 10.dp)
-            .testTag("recent_song_card_${song.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(top = topSpacing)
+            .testTag("recent_song_card_${song.id}")
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Icon(
                 imageVector = when {
                     isPlaying -> Icons.Filled.GraphicEq
@@ -707,5 +746,6 @@ private fun RecentSongItemCard(
                     )
                 }
             }
+        }
     }
 }

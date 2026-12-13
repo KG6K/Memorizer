@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,8 +44,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -65,6 +72,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -608,6 +617,9 @@ fun CreatePlaylistDialog(
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    val rangeGap = remember(availableSongs, selectedIds) {
+        computeSelectionRangeGap(availableSongs, selectedIds)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -654,30 +666,82 @@ fun CreatePlaylistDialog(
                         Text(
                             text = "Select Songs (${selectedIds.size})",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        TextButton(
-                            onClick = {
-                                selectedIds = if (selectedIds.size == availableSongs.size) {
-                                    emptySet()
-                                } else {
-                                    availableSongs.map { it.id }.toSet()
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(32.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = if (selectedIds.size == availableSongs.size) "Clear All" else "Select All",
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            AnimatedVisibility(
+                                visible = rangeGap.hasGap,
+                                enter = fadeIn() + expandHorizontally(),
+                                exit = fadeOut() + shrinkHorizontally()
+                            ) {
+                                val betweenDesc = stringResource(
+                                    R.string.selection_between_content_desc,
+                                    rangeGap.unselectedBetweenCount.coerceAtLeast(1)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedIds = fillSelectionRangeBetween(availableSongs, selectedIds)
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .testTag("create_playlist_select_between_button")
+                                        .semantics { contentDescription = betweenDesc }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UnfoldMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = stringResource(R.string.selection_between),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    selectedIds = if (selectedIds.size == availableSongs.size) {
+                                        emptySet()
+                                    } else {
+                                        availableSongs.map { it.id }.toSet()
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("create_playlist_select_all_button")
+                            ) {
+                                Text(
+                                    text = if (selectedIds.size == availableSongs.size) "Clear All" else "Select All",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
 
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 190.dp),
+                            .heightIn(max = 190.dp)
+                            .testTag("create_playlist_songs_list"),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(availableSongs, key = { it.id }) { song ->
@@ -736,7 +800,10 @@ fun CreatePlaylistDialog(
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
-                        onConfirm(name.trim(), description.trim(), selectedIds.toList())
+                        val orderedSelectedIds = availableSongs
+                            .filter { it.id in selectedIds }
+                            .map { it.id }
+                        onConfirm(name.trim(), description.trim(), orderedSelectedIds)
                     }
                 },
                 enabled = name.isNotBlank(),
